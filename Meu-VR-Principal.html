@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#080d18">
+<title>MEU VR — protótipo 0.2</title>
+<style>
+:root{color-scheme:dark;--bg:#080d18;--panel:#121c2d;--accent:#72e0cf}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f7fb;font:15px system-ui,Arial;overflow:hidden}
+#app{height:100dvh;display:flex;flex-direction:column}
+header{padding:11px 14px;display:flex;justify-content:space-between;align-items:center;background:#0d1524}
+header strong{letter-spacing:.1em}#status{font-size:11px;color:#a8b7ca;text-align:right}
+#scene{flex:1;min-height:0;display:flex;gap:2px;background:#000;position:relative}
+.eye{width:50%;height:100%;overflow:hidden;position:relative;background:#101d32}
+canvas,.cam{width:100%;height:100%;display:block;object-fit:cover}
+.cam{position:absolute;inset:0;display:none}
+.tag{position:absolute;top:8px;left:8px;font-size:9px;color:#dbe7f5;background:#0009;padding:4px 6px;border-radius:5px;z-index:3}
+#handsDot{position:absolute;width:22px;height:22px;border:2px solid #72e0cf;border-radius:50%;box-shadow:0 0 18px #72e0cf;display:none;z-index:4;transform:translate(-50%,-50%);pointer-events:none}
+#controls{padding:10px;background:#0d1524;display:grid;grid-template-columns:1fr 1fr;gap:7px}
+button,select{border:1px solid #31445e;border-radius:11px;padding:10px 8px;background:var(--panel);color:white;font-weight:650;font-size:13px;min-width:0}
+button.primary{background:var(--accent);color:#07131a;border-color:var(--accent)}
+#hint{grid-column:1/-1;color:#a8b7ca;font-size:11px;line-height:1.35;text-align:center}
+#videoWrap{display:none;position:absolute;inset:0;z-index:2;pointer-events:none}
+#videoWrap video{width:100%;height:100%;object-fit:cover}
+#handCanvas{position:absolute;inset:0;width:100%;height:100%}
+</style>
+</head>
+<body>
+<div id="app">
+<header><strong>MEU VR <small style="color:#72e0cf">0.2</small></strong><span id="status">Escolha um ambiente</span></header>
+<main id="scene">
+ <section class="eye"><canvas id="left"></canvas><video class="cam" id="camL" autoplay playsinline muted></video><span class="tag">OLHO ESQUERDO</span></section>
+ <section class="eye"><canvas id="right"></canvas><video class="cam" id="camR" autoplay playsinline muted></video><span class="tag">OLHO DIREITO</span></section>
+ <div id="handsDot"></div>
+ <div id="videoWrap"><video id="handVideo" autoplay playsinline muted></video><canvas id="handCanvas"></canvas></div>
+</main>
+<div id="controls">
+ <select id="environment" aria-label="Ambiente">
+  <option value="world">Ambiente 3D virtual</option>
+  <option value="real">Ambiente real (câmera)</option>
+ </select>
+ <button class="primary" id="tracking">Ativar Head Tracking</button>
+ <button id="camera">Ligar câmera / mãos</button>
+ <button id="center">Centralizar visão</button>
+ <button id="vr">Modo VR: ligado</button>
+ <button id="demo">Demonstração de movimento</button>
+ <div id="hint">Compatível com celulares modernos pelo navegador. Head Tracking usa os sensores de orientação. O reconhecimento das mãos usa a câmera e pode exigir HTTPS e internet.</div>
+</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script>
+const canvases=[document.getElementById('left'),document.getElementById('right')],ctxs=canvases.map(c=>c.getContext('2d'));
+const statusEl=document.getElementById('status'),env=document.getElementById('environment');
+const video=document.getElementById('handVideo'),dot=document.getElementById('handsDot'),handCanvas=document.getElementById('handCanvas'),hctx=handCanvas.getContext('2d');
+let yaw=0,pitch=0,zeroYaw=0,zeroPitch=0,vr=true,demo=false,demoStart=0;
+let handX=.5,handY=.5,handSeen=false,cameraStream=null,handModel=null,handCamera=null;
+function resize(){canvases.forEach(c=>{const r=c.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);c.width=r.width*d;c.height=r.height*d});handCanvas.width=handCanvas.clientWidth*(devicePixelRatio||1);handCanvas.height=handCanvas.clientHeight*(devicePixelRatio||1);draw()}
+function drawWorld(ctx,w,h,offset){
+ const y=(yaw-zeroYaw)*Math.PI/180,p=(pitch-zeroPitch)*Math.PI/180;
+ const horizon=h*.52+Math.sin(p)*h*.6,shift=y*w*.72+offset;
+ const g=ctx.createLinearGradient(0,0,0,h);g.addColorStop(0,'#071126');g.addColorStop(.62,'#244b70');g.addColorStop(1,'#d28a67');ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+ for(let i=0;i<70;i++){let x=((i*97.3+shift*.22)%(w+10)+w+10)%(w+10)-5;ctx.fillStyle='#fff9';ctx.fillRect(x,(i*53.7)%(h*.46),1.5,1.5)}
+ ctx.save();ctx.translate(-shift*.35,0);
+ for(let k=-2;k<4;k++){let b=k*w*.7;ctx.beginPath();ctx.moveTo(b,horizon+35);for(let i=0;i<=12;i++){let x=b+i*w*.7/12,yy=horizon-35-Math.sin(i*1.7+k)*28-(i%3)*12;ctx.lineTo(x,yy)}ctx.lineTo(b+w*.7,horizon+70);ctx.closePath();ctx.fillStyle=k%2?'#243d50':'#1a3448';ctx.fill()}ctx.restore();
+ ctx.fillStyle='#102b2b';ctx.fillRect(0,horizon,w,h-horizon);ctx.strokeStyle='#7ee0cf33';ctx.lineWidth=1;
+ for(let i=0;i<13;i++){let yy=horizon+Math.pow(i/12,2)*(h-horizon);ctx.beginPath();ctx.moveTo(0,yy);ctx.lineTo(w,yy);ctx.stroke()}
+ let vx=w/2-Math.sin(y)*w*.28;for(let i=-8;i<=8;i++){ctx.beginPath();ctx.moveTo(vx+i*w*.035,horizon);ctx.lineTo(w/2+i*w*.19,h);ctx.stroke()}
+ ctx.fillStyle='#ffd7a1';ctx.beginPath();ctx.arc(w*.5-Math.sin(y)*w*.22,horizon-24,9,0,Math.PI*2);ctx.fill();
+}
+function draw(){canvases.forEach((c,i)=>{let ctx=ctxs[i];if(env.value==='world')drawWorld(ctx,c.width,c.height,(i?3:-3)*(vr?1:0));else{ctx.fillStyle='#101820';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#d9e8f2';ctx.font='16px sans-serif';ctx.fillText('Câmera real ativa',18,35)}})}
+function orientation(e){if(e.alpha==null)return;yaw=e.alpha;pitch=(e.beta||0)-90;draw()}
+async function startHead(){try{if(typeof DeviceOrientationEvent==='undefined'){statusEl.textContent='Sensor não disponível';return}if(DeviceOrientationEvent.requestPermission){let p=await DeviceOrientationEvent.requestPermission();if(p!=='granted')return}window.addEventListener('deviceorientation',orientation,true);statusEl.textContent='Head Tracking ativo'}catch(e){statusEl.textContent='Não foi possível ativar sensores'}}
+document.getElementById('tracking').onclick=startHead;
+document.getElementById('center').onclick=()=>{zeroYaw=yaw;zeroPitch=pitch;statusEl.textContent='Visão centralizada';draw()};
+document.getElementById('vr').onclick=e=>{vr=!vr;e.target.textContent='Modo VR: '+(vr?'ligado':'desligado');document.getElementById('scene').style.gap=vr?'2px':'0';draw()};
+env.onchange=()=>{let real=env.value==='real';canvases.forEach(c=>c.style.display=real?'none':'block');document.querySelectorAll('.cam').forEach(v=>v.style.display=real?'block':'none');if(real&&cameraStream){document.getElementById('camL').srcObject=cameraStream;document.getElementById('camR').srcObject=cameraStream}draw()};
+document.getElementById('demo').onclick=e=>{demo=!demo;e.target.textContent=demo?'Parar demonstração':'Demonstração de movimento';if(demo){demoStart=performance.now();anim()}};
+function anim(t){if(!demo)return;yaw=(t-demoStart)*.025;pitch=Math.sin((t-demoStart)*.0007)*12;draw();requestAnimationFrame(anim)}
+async function startCamera(){
+ try{
+  cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+  video.srcObject=cameraStream;await video.play();
+  document.getElementById('camL').srcObject=cameraStream;document.getElementById('camR').srcObject=cameraStream;
+  statusEl.textContent='Câmera ligada — preparando mãos';
+  if(!window.Hands){statusEl.textContent='Câmera ligada; reconhecimento de mãos indisponível offline';return}
+  handModel=new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+  handModel.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:.6,minTrackingConfidence:.55});
+  handModel.onResults(results=>{
+   hctx.clearRect(0,0,handCanvas.width,handCanvas.height);
+   if(results.multiHandLandmarks&&results.multiHandLandmarks.length){
+    const wrist=results.multiHandLandmarks[0][0];handX=1-wrist.x;handY=wrist.y;handSeen=true;
+    // Hand position nudges the virtual view; the dot shows the detected wrist.
+    yaw += (handX-.5)*.9;pitch += (handY-.5)*.45;
+    dot.style.display='block';dot.style.left=(handX*100)+'%';dot.style.top=(handY*100)+'%';
+    statusEl.textContent='Mão detectada — mova para controlar a visão';
+   }else{handSeen=false;dot.style.display='none';statusEl.textContent='Câmera ligada — mostre uma mão'}
+   if(env.value==='world')draw();
+  });
+  handCamera=new Camera(video,{onFrame:async()=>{await handModel.send({image:video})},width:640,height:480});handCamera.start();
+ }catch(e){statusEl.textContent='Câmera bloqueada ou indisponível. Verifique a permissão.'}
+}
+document.getElementById('camera').onclick=startCamera;
+window.addEventListener('resize',resize);resize();
+</script>
+</body></html>
